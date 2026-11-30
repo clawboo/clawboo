@@ -792,8 +792,47 @@ describe('TaskDetailDrawer', () => {
     expect(screen.queryByText(/Reviewed by/)).not.toBeInTheDocument()
     expect(screen.getByText('echo ok')).toBeInTheDocument()
     expect(screen.getByText(/written by the agent/)).toBeInTheDocument()
+    expect(screen.queryByText(/not run/)).not.toBeInTheDocument()
     // The verdict reads in words, with its mark.
     expect(screen.getByTestId('task-verdict')).toHaveTextContent(/^Passed$/)
+  })
+
+  it('says an agent-written check the gate refused was not run', async () => {
+    server.use(
+      http.get('/api/board/t1', () =>
+        HttpResponse.json({
+          task: {
+            id: 't1',
+            title: 'Ship it',
+            status: 'in_progress',
+            verification: JSON.stringify({
+              status: 'fail',
+              attempts: [
+                {
+                  deterministic: {
+                    command: 'npm test',
+                    commandSource: 'agent',
+                    refused: 'this agent may run a command only once a person approves it',
+                    passed: false,
+                  },
+                  critic: { ran: false, findings: [] },
+                },
+              ],
+              debtNotes: [],
+            }),
+          },
+          comments: [],
+          ancestors: [],
+        }),
+      ),
+      http.get('/api/board/t1/executions', () => HttpResponse.json({ executions: [] })),
+      http.get('/api/board/t1/workspace/detail', () => HttpResponse.json({ ok: false })),
+      http.get('/api/obs/events', () => HttpResponse.json({ events: [] })),
+    )
+    render(<TaskDetailDrawer taskId="t1" onClose={() => {}} />)
+
+    expect(await screen.findByText('npm test')).toBeInTheDocument()
+    expect(screen.getByText(/written by the agent, not run/)).toBeInTheDocument()
   })
 
   describe('runtime', () => {
