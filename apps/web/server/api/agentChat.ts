@@ -55,7 +55,9 @@ type UserEntryWrite =
   | 'duplicate'
   /** Another chat holds a row with that id (ids are unique across every chat). */
   | 'in_use'
-  /** The write failed. Not read as a duplicate: the turn runs, as it always has. */
+  /** The write failed, or the row was gone before it could be read back. No row
+   *  holds the id, so the message is refused and no turn runs: the same id can be
+   *  sent again safely. */
   | 'failed'
 
 /** Persist the user's message under the agent's 1:1 session so the SSE tail replays
@@ -170,6 +172,12 @@ export async function agentChatIngestPOST(req: Request, res: Response): Promise<
     }
     if (write === 'in_use') {
       res.status(409).json({ error: 'entry_id_in_use' })
+      return
+    }
+    // Not stored, so no turn: a turn whose message no row holds would run again when
+    // the caller, never sure the first store held, sends the same id again.
+    if (write === 'failed') {
+      res.status(503).json({ error: 'entry_not_stored' })
       return
     }
     // One run per message, ever: a message already stored here started its turn when

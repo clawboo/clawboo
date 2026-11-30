@@ -1114,7 +1114,7 @@ Starts one turn of the 1:1 chat of a `clawboo-native`, `claude-code`, `codex` or
 
 Each turn resumes the session the agent's previous 1:1 turn saved, so the conversation carries over. The pointer is one setting per agent, `native-chat-session:<agentId>`, whatever the runtime. `/reset` in the chat clears it, and so does a failed Claude Code, Codex or Hermes turn that tried to resume, so the next turn starts a fresh session. One agent's turns run one at a time: a second message waits for the turn in front of it. On Clawboo Native, Codex and Hermes it also waits for that agent's team-chat runs and routines, and a turn that cannot start within 10 minutes leaves the notice "This agent was busy with another run and did not pick the message up in time. Send it again." Claude Code, Codex and Hermes get the agent's `SOUL.md` as a persona block on every turn.
 
-**One turn per message.** A message's `entryId` is unique across every chat. The first request with an id stores the message and starts its turn. The same id sent again to the same chat stores nothing and starts no turn, however the first turn ended, and answers `202` with `duplicate: true`. To try again after a turn failed or was refused, send the message with a new id. Two requests with one id at the same moment start one turn between them. An id another chat holds answers `409`. If the message cannot be stored at all, its turn still runs. Without an `entryId` the server makes one, `user-<Date.now()>` (with a short suffix when another message took that id in the same millisecond), and returns it.
+**One turn per message.** A message's `entryId` is unique across every chat. The first request with an id stores the message and starts its turn. The same id sent again to the same chat stores nothing and starts no turn, however the first turn ended, and answers `202` with `duplicate: true`. To try again after a turn failed or was refused, send the message with a new id. Two requests with one id at the same moment start one turn between them. An id another chat holds answers `409`. If the message cannot be stored, the route answers `503` with `entry_not_stored` and starts no turn, so the same id can be sent again safely. Every answer a caller sees keeps to one turn per id. Without an `entryId` the server makes one, `user-<Date.now()>` (with a short suffix when another message took that id in the same millisecond), and returns it.
 
 **The rows that answer it.** Every row the turn writes carries `inReplyTo`, the message's `entryId`: the reply, and any notice it leaves (a paused agent, a budget, a failed run, a turn too large for the model, an agent too busy to pick the message up, a hand-off that did not start). Two messages waiting for the same agent are not always answered in the order they arrived, so match a reply to its message by this field rather than by order. A turn the server starts by itself, such as Boo Zero's chat reading results a team sent back, writes no `inReplyTo`. A Stop writes nothing, so a stopped turn leaves no row to match, and a pause that stops several of one agent's turns at once writes one notice with no `inReplyTo`.
 
@@ -1188,6 +1188,12 @@ Every turn starts in the agent's team folder, `<work folder>/teams/<teamId>` (`_
 
 ```json
 { "error": "<message>" }
+```
+
+**`503 Service Unavailable`**: the message could not be stored, for example because the database refused the write. Nothing was stored and no turn started, so send the same `entryId` again:
+
+```json
+{ "error": "entry_not_stored" }
 ```
 
 ### Example
