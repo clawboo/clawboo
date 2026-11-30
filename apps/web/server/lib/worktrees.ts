@@ -99,6 +99,7 @@ import {
   type ReviewerGate,
   type ReviewerSpend,
 } from './verification'
+import { agentMayChooseVerifyCommand } from './verification/agentVerifyCommand'
 import { readTeamVerifyCommand } from './verification/teamVerifyCommand'
 import { notifyVerificationParked } from './teamChat/inboxNotices'
 import {
@@ -1264,6 +1265,8 @@ export async function actOnTaskWorkspace(
     diffStat: complete.diffStat,
     // A check the person set for the team outranks whatever init.sh says now.
     verifyCommand: readTeamVerifyCommand(db, getTask(db, taskId)?.teamId ?? null),
+    // And a command an agent wrote runs only for an agent that could run it anyway.
+    ...(agentMayChooseVerifyCommand(db, taskId) ? {} : { refuseAgentCommand: true }),
     reviewRootDir: reviewRootForRepo(ws.repoPath),
     makeReviewerAdapter: opts.makeReviewerAdapter,
     reviewerModel: opts.reviewerModel,

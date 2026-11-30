@@ -165,7 +165,7 @@ Boo Zero reads a team's brief only when you start a message in Boo Zero's own ch
 The work check is the command Clawboo runs to check an agent's work on the team's tasks, such as `npm test`. It checks two kinds of task, and a checked task reaches **Done** only if the command succeeds:
 
 - **Team chat work**: a task handed out in team chat, or one you give an agent on the Board, that changed the team's folder. The task's own folder sits inside the team's folder, so a change there counts. Clawboo runs the command in the team's folder after the agent's run ends. Without a work check, this work is not checked. OpenClaw agents work outside the team's folder and are not checked. If Clawboo cannot record the folder when a task starts, that task is not checked, and a comment on it says so.
-- **Task-runner tasks** that changed files in their own git worktree. Clawboo runs the command in the task's worktree.
+- **Task-runner tasks** that changed files in their own git worktree. Clawboo runs the command in the task's worktree. On a task a [Clawboo Native](/runtimes/native) agent worked on, this is the only command the check runs, so without a work check that task's check fails.
 
 Agent routines you create in the app are not checked. See [When work is checked](/using/board#when-work-is-checked).
 

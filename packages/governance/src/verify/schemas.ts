@@ -54,6 +54,9 @@ export const deterministicResultSchema = z.object({
   command: z.string(),
   /** Absent on results recorded before it existed. */
   commandSource: verifyCommandSourceSchema.optional(),
+  /** Set when the gate did not run `command`, saying why. Only a command the
+   *  builder wrote is ever refused: see `refuseAgentCommand` in the gate. */
+  refused: z.string().optional(),
   exitCode: z.number().int().nullable(),
   passed: z.boolean(),
   stdoutTail: z.string().default(''),
