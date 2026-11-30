@@ -285,13 +285,20 @@ export function ConfigureNativeStep({ onConnected, onBack }: ConfigureNativeStep
   // the models the local daemon has actually pulled.
   const openrouter = useOpenRouterModels()
   const ollama = useOllamaModels(useOllama)
-  const [liveModels, setLiveModels] = useState<{ id: string; label: string }[]>([])
+  // Each list is kept with the provider it lists, so right after a switch the
+  // step neither shows nor picks from the previous provider's models while the
+  // new provider's list loads (or when it comes back empty).
+  const [live, setLive] = useState<{ provider: string; models: { id: string; label: string }[] }>({
+    provider: '',
+    models: NO_MODELS,
+  })
+  const liveModels = live.provider === provider ? live.models : NO_MODELS
 
   useEffect(() => {
     // Ollama is local (no list to fetch); OpenRouter has its own keyless public
     // list. Every other provider enumerates its models with the typed key.
     if (useOllama || provider === 'openrouter') {
-      setLiveModels([])
+      setLive({ provider, models: NO_MODELS })
       return
     }
     // A key from the environment: the server lists the models with it, so the
@@ -299,7 +306,7 @@ export function ConfigureNativeStep({ onConnected, onBack }: ConfigureNativeStep
     if (fromEnv) {
       let cancelled = false
       void fetchProviderModels(provider).then((models) => {
-        if (!cancelled) setLiveModels(models)
+        if (!cancelled) setLive({ provider, models })
       })
       return () => {
         cancelled = true
@@ -307,13 +314,14 @@ export function ConfigureNativeStep({ onConnected, onBack }: ConfigureNativeStep
     }
     const key = apiKey.trim()
     if (key.length < 20) {
-      setLiveModels([]) // wait for a plausibly-complete key before sending it
+      // Wait for a plausibly-complete key before sending it.
+      setLive({ provider, models: NO_MODELS })
       return
     }
     let cancelled = false
     const timer = setTimeout(() => {
       void fetchProviderModelsWithKey(provider, key).then((models) => {
-        if (!cancelled) setLiveModels(models)
+        if (!cancelled) setLive({ provider, models })
       })
     }, 700)
     return () => {
@@ -374,7 +382,11 @@ export function ConfigureNativeStep({ onConnected, onBack }: ConfigureNativeStep
 
   // Editing the key invalidates BOTH the verdict and the failure it produced —
   // that's what makes `test.phase === 'ok'` a sound "this exact key verified".
+  // The count goes up with every such change, so a Test still in flight for the
+  // old key cannot mark the new one verified when its answer lands.
+  const credentialRef = useRef(0)
   const resetTest = useCallback(() => {
+    credentialRef.current += 1
     setTest({ phase: 'idle' })
     setVerifyFail(null)
     setMissingModel(null)
@@ -383,19 +395,20 @@ export function ConfigureNativeStep({ onConnected, onBack }: ConfigureNativeStep
   // Set once the person picks a provider, so the environment's answer, which
   // arrives after the first paint, never takes their choice away.
   const userPickedRef = useRef(false)
-  const chooseProvider = useCallback((id: string) => {
-    if (id === 'ollama') {
-      setUseOllama(true)
-    } else {
-      setUseOllama(false)
-      setProvider(id)
-    }
-    setModel(nativeLeaderModelFor(id)) // switch to the new provider's recommended model
-    setTest({ phase: 'idle' })
-    setError(null)
-    setVerifyFail(null)
-    setMissingModel(null)
-  }, [])
+  const chooseProvider = useCallback(
+    (id: string) => {
+      if (id === 'ollama') {
+        setUseOllama(true)
+      } else {
+        setUseOllama(false)
+        setProvider(id)
+      }
+      setModel(nativeLeaderModelFor(id)) // switch to the new provider's recommended model
+      resetTest()
+      setError(null)
+    },
+    [resetTest],
+  )
   const selectProvider = useCallback(
     (id: string) => {
       userPickedRef.current = true
@@ -429,23 +442,31 @@ export function ConfigureNativeStep({ onConnected, onBack }: ConfigureNativeStep
     }
   }, [chooseProvider])
 
+  // The environment's answer can turn the selected provider's key into the
+  // server's after someone already tested a typed one. That verdict was about
+  // the typed key, so it goes, and Continue checks the environment's key first.
+  useEffect(() => {
+    resetTest()
+  }, [fromEnv, resetTest])
+
   // For Ollama the check covers the model too, so a different pick needs a new
   // one. A key provider's verdict is about the key alone and stands.
   const selectModel = useCallback(
     (id: string) => {
       setModel(id)
       if (!useOllama) return
-      setTest({ phase: 'idle' })
-      setVerifyFail(null)
-      setMissingModel(null)
+      resetTest()
     },
-    [useOllama],
+    [useOllama, resetTest],
   )
 
   const handleTest = useCallback(async () => {
+    const credential = credentialRef.current
     setTest({ phase: 'testing' })
     setError(null)
     const r = await healthcheckNativeKey(effectiveProvider, apiKey.trim())
+    // The key changed while this one was being checked: this answer is not about it.
+    if (credentialRef.current !== credential) return
     setTest(
       r.ok ? { phase: 'ok' } : { phase: 'fail', message: r.error ?? 'Could not verify the key.' },
     )
