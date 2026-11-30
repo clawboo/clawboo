@@ -303,14 +303,38 @@ describe('1:1 chat routes', () => {
       expect(texts('agent:a2:hermes')).toEqual(['second'])
     })
 
-    it('runs the turn when the message could not be stored, as it always has', () => {
+    it('refuses a message it could not store, so the same id sent again runs one turn', () => {
       seedAgent('a1', 'codex')
       vi.spyOn(db, 'insert').mockImplementationOnce(() => {
         throw new Error('disk I/O error')
       })
-      const res = ingest('a1', { message: 'hello', entryId: 'e-1' })
-      expect(res.statusCode).toBe(202)
-      expect(res.body).toEqual({ ok: true, entryId: 'e-1' })
+      const refused = ingest('a1', { message: 'hello', entryId: 'e-1' })
+      expect(refused.statusCode).toBe(503)
+      expect(refused.body).toEqual({ error: 'entry_not_stored' })
+      expect(driven).toEqual([])
+      expect(texts('agent:a1:codex')).toEqual([])
+
+      const again = ingest('a1', { message: 'hello', entryId: 'e-1' })
+      expect(again.statusCode).toBe(202)
+      expect(again.body).toEqual({ ok: true, entryId: 'e-1' })
+      expect(driven).toHaveLength(1)
+      expect(texts('agent:a1:codex')).toEqual(['hello'])
+    })
+
+    it('refuses a message whose row was gone before it could be read back', () => {
+      seedAgent('a1', 'codex')
+      // The insert met a row with this id, and that row was gone by the time it was looked up.
+      const conflicted = { values: () => conflicted, onConflictDoNothing: () => conflicted }
+      Object.assign(conflicted, { run: () => ({ changes: 0 }) })
+      vi.spyOn(db, 'insert').mockImplementationOnce(
+        () => conflicted as unknown as ReturnType<ClawbooDb['insert']>,
+      )
+      const refused = ingest('a1', { message: 'hello', entryId: 'e-1' })
+      expect(refused.statusCode).toBe(503)
+      expect(refused.body).toEqual({ error: 'entry_not_stored' })
+      expect(driven).toEqual([])
+
+      expect(ingest('a1', { message: 'hello', entryId: 'e-1' }).statusCode).toBe(202)
       expect(driven).toHaveLength(1)
     })
 

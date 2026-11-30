@@ -38,6 +38,11 @@ export interface SendNativeAgentParams {
   teamId?: string | null
 }
 
+/** The server could not store the message, so it started no turn (`503 entry_not_stored`). */
+class MessageNotStoredError extends Error {
+  override name = 'MessageNotStoredError'
+}
+
 function makeUserEntry(sessionKey: string, text: string, entryId: string): TranscriptEntry {
   const now = Date.now()
   return {
@@ -84,12 +89,18 @@ export async function sendNativeAgentMessage({
         ...(teamId ? { teamId } : {}),
       }),
     })
-    if (!res.ok) throw new Error(`ingest ${res.status}`)
+    if (!res.ok) {
+      const body = (await res.json().catch(() => null)) as { error?: unknown } | null
+      if (body?.error === 'entry_not_stored') throw new MessageNotStoredError()
+      throw new Error(`ingest ${res.status}`)
+    }
   } catch (err) {
     const errText = err instanceof Error ? err.message : 'send failed'
     const errEntry = makeUserEntry(
       sessionKey,
-      `Error: could not reach the agent (${errText}).`,
+      err instanceof MessageNotStoredError
+        ? 'Error: the message was not saved, so the agent did not get it. Send it again.'
+        : `Error: could not reach the agent (${errText}).`,
       crypto.randomUUID(),
     )
     useChatStore
