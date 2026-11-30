@@ -144,20 +144,32 @@ async function hasGatewayIndependentAgents(): Promise<boolean> {
  *  no team). It reads `hasVaultCredential`, NOT `hasCredential`: the latter also counts
  *  an ambient `process.env` shell var, so a bare exported provider key + a stale
  *  `onboarded` flag would otherwise skip the wizard into native mode on a fresh box.
+ *  The one exception is the administrator's `firstRunEnvironmentKeys` setting: while
+ *  it is on, a key the server's environment supplies is deliberate too, and the
+ *  server says so per runtime as `firstRunEnvironmentCredential` (always false with
+ *  the setting off).
  *  An OAUTH runtime (codex) has no vault slot at all — its deliberate on-disk
  *  credential is the `codex login` the user ran (`loggedIn`, the same deliberateness
  *  class as a vault key, NOT an ambient env var), so a ChatGPT-subscription-only
  *  user isn't re-trapped in the wizard on reload. `/api/runtimes` only lists
  *  non-OpenClaw runtimes, so OpenClaw is excluded by construction. Best-effort. */
-async function hasConnectedRuntime(): Promise<boolean> {
+export async function hasConnectedRuntime(): Promise<boolean> {
   try {
     const res = await apiFetch('/api/runtimes')
     if (!res.ok) return false
     const body = (await res.json()) as {
-      runtimes?: { hasVaultCredential?: boolean; authKind?: string; loggedIn?: boolean }[]
+      runtimes?: {
+        hasVaultCredential?: boolean
+        firstRunEnvironmentCredential?: boolean
+        authKind?: string
+        loggedIn?: boolean
+      }[]
     }
     return (body.runtimes ?? []).some(
-      (r) => r.hasVaultCredential === true || (r.authKind === 'oauth' && r.loggedIn === true),
+      (r) =>
+        r.hasVaultCredential === true ||
+        r.firstRunEnvironmentCredential === true ||
+        (r.authKind === 'oauth' && r.loggedIn === true),
     )
   } catch {
     return false

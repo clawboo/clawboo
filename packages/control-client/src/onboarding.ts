@@ -89,7 +89,9 @@ export interface OnboardingState {
   hasNative: boolean
   /** ≥1 team exists. */
   hasTeam: boolean
-  /** ≥1 connectable runtime has a stored credential. */
+  /** ≥1 connectable runtime has a stored credential, or a key from the
+   *  server's environment while the administrator's `firstRunEnvironmentKeys`
+   *  setting is on. */
   hasConnectedRuntime: boolean
 }
 

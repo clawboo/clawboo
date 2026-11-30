@@ -50,6 +50,7 @@ import {
   ollamaPullCommand,
   parseOllamaTags,
 } from '../lib/runtimes/native/ollamaModels'
+import { runtimeHasFirstRunEnvironmentKey } from '../lib/firstRunEnvironmentKeys'
 import { adapterFactoryFor, enabledRuntimeIds } from '../lib/runtimes'
 import { startRefusal } from '../lib/teamChat/roomRoster'
 import {
@@ -151,6 +152,10 @@ function runtimeStatus(id: NonOpenClawRuntimeId, oauthLoggedIn = false): Record<
   // `resolveRuntimeKey` ALSO honors. The onboarding native-skip decision reads THIS so
   // a bare exported `ANTHROPIC_API_KEY` doesn't masquerade as "completed onboarding".
   const hasVaultCredential = envVars.some((v) => Boolean(getRuntimeSecret(v)))
+  // The same signal for a key the server's environment supplies, while the
+  // administrator's `firstRunEnvironmentKeys` setting says first run counts one
+  // (lib/firstRunEnvironmentKeys). Always false with the setting off.
+  const firstRunEnvironmentCredential = runtimeHasFirstRunEnvironmentKey(id)
   // Codex authenticates via ChatGPT OAuth (`codex login`) — no vault key. The
   // caller detects an existing terminal login (async) and passes it in so clawboo
   // reuses it (shows 'ready') instead of re-prompting. Only meaningful for oauth.
@@ -173,6 +178,7 @@ function runtimeStatus(id: NonOpenClawRuntimeId, oauthLoggedIn = false): Record<
     envVar: d.envVar,
     hasCredential,
     hasVaultCredential,
+    firstRunEnvironmentCredential,
     loggedIn,
     // Additive: hermes-only "signed in with ChatGPT" signal (the picker + card
     // gate the subscription model group on it). Always false for other runtimes.

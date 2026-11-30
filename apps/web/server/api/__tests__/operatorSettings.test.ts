@@ -106,6 +106,7 @@ describe('/api/system/operator-settings', () => {
           ['togetherBaseUrl', null, 'TOGETHER_BASE_URL'],
           ['cerebrasBaseUrl', null, 'CEREBRAS_BASE_URL'],
           ['moonshotBaseUrl', null, 'MOONSHOT_BASE_URL'],
+          ['firstRunEnvironmentKeys', false, 'CLAWBOO_FIRST_RUN_ENVIRONMENT_KEYS'],
           ['computerLinks', 'on', 'CLAWBOO_COMPUTER_LINKS'],
           ['xvncPath', null, 'CLAWBOO_XVNC_PATH'],
           ['cuaDriverPath', null, 'CLAWBOO_CUA_DRIVER_PATH'],

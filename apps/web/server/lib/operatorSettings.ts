@@ -206,6 +206,15 @@ export const OPERATOR_KEYS = {
   togetherBaseUrl: { kind: 'url', env: 'TOGETHER_BASE_URL', userEditable: false },
   cerebrasBaseUrl: { kind: 'url', env: 'CEREBRAS_BASE_URL', userEditable: false },
   moonshotBaseUrl: { kind: 'url', env: 'MOONSHOT_BASE_URL', userEditable: false },
+  /** First run takes a provider key set in the server's environment as connected,
+   *  with no key typed and nothing stored (lib/firstRunEnvironmentKeys). Only an
+   *  administrator sets this: it decides whether a fresh install can finish
+   *  onboarding on a key nobody typed. */
+  firstRunEnvironmentKeys: {
+    kind: 'flag',
+    env: 'CLAWBOO_FIRST_RUN_ENVIRONMENT_KEYS',
+    userEditable: false,
+  },
   // Agents' screens on Linux (lib/desktop/screenSettings). Only an
   // administrator sets these: they decide who outside the dashboard can watch
   // or drive an agent's screen, and which programs run as the agents.
@@ -267,6 +276,7 @@ const DEFAULTS: { [K in OperatorKey]: OperatorValue<K> } = {
   togetherBaseUrl: null,
   cerebrasBaseUrl: null,
   moonshotBaseUrl: null,
+  firstRunEnvironmentKeys: false,
   computerLinks: 'on',
   xvncPath: null,
   cuaDriverPath: null,

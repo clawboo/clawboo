@@ -10,7 +10,10 @@
 //   hasNative           — ≥1 clawboo-native agent row.
 //   hasTeam             — ≥1 team row.
 //   hasConnectedRuntime — ≥1 connectable runtime has a stored vault credential
-//                          (the `hasVaultCredential` signal `runtimesListGET` exposes).
+//                          (the `hasVaultCredential` signal `runtimesListGET` exposes),
+//                          or a key from the server's environment while the
+//                          `firstRunEnvironmentKeys` operator setting is on
+//                          (`firstRunEnvironmentCredential`).
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -21,6 +24,7 @@ import type { Request, Response } from 'express'
 import { eq, or } from 'drizzle-orm'
 
 import { getDb } from '../lib/db'
+import { runtimeHasFirstRunEnvironmentKey } from '../lib/firstRunEnvironmentKeys'
 import { detectOpenClaw } from '../lib/openclawDetect'
 import { enabledRuntimeIds } from '../lib/runtimes'
 import { isCodexLoggedIn } from '../lib/runtimes/codexAuth'
@@ -62,8 +66,12 @@ export async function onboardingStateGET(_req: Request, res: Response): Promise<
     // Hermes's ChatGPT-subscription login (~/.hermes/auth.json) is the same class
     // of deliberate on-disk credential — without it, a hermes-login-only user is
     // re-trapped in the wizard on every reload.
+    // A key the server's environment supplies counts only while the administrator's
+    // `firstRunEnvironmentKeys` setting is on (lib/firstRunEnvironmentKeys).
+    const hasEnvironmentKey = enabledRuntimeIds().some((id) => runtimeHasFirstRunEnvironmentKey(id))
     const hasConnectedRuntime =
       hasVaultKey ||
+      hasEnvironmentKey ||
       (await isCodexLoggedIn()) ||
       isHermesCodexAuthPresent() ||
       (await isAgentHermesCodexAuthPresent())

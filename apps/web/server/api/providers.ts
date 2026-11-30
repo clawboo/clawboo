@@ -11,6 +11,7 @@ import {
   isKnownProvider,
   providerStatus,
 } from '../lib/providerKeys'
+import { firstRunEnvironmentKeysOn } from '../lib/firstRunEnvironmentKeys'
 import { envVarForOpenclawProvider } from '../lib/openclawEnv'
 import { resolveRuntimeKey } from '../lib/secretsVault'
 import { fetchNativeModelsForKey, hasLiveModels } from '../lib/providerModels'
@@ -23,9 +24,12 @@ import {
   pickOllamaModel,
 } from '../lib/runtimes/native/ollamaModels'
 
-// GET /api/providers → { providers: [{ id, connected, poweredRuntimes }] }
+// GET /api/providers → { providers: [{ id, connected, poweredRuntimes }], firstRunEnvironmentKeys }
+// `firstRunEnvironmentKeys` is the administrator's setting: while it is on, first
+// run offers each provider marked `fromEnvironment` with no key field, and stores
+// nothing for it (lib/firstRunEnvironmentKeys).
 export function providersListGET(_req: Request, res: Response): void {
-  res.json({ providers: providerStatus() })
+  res.json({ providers: providerStatus(), firstRunEnvironmentKeys: firstRunEnvironmentKeysOn() })
 }
 
 // POST /api/providers/:id/connect { apiKey } → stores the key in both stores.

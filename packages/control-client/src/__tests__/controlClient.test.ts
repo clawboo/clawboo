@@ -6,6 +6,7 @@ import {
   connectRuntime,
   disconnectRuntime,
   fetchCodexModels,
+  fetchFirstRunEnvironmentProviders,
   fetchNativeLeaderModel,
   fetchOllamaModels,
   fetchOnboardingState,
@@ -332,6 +333,38 @@ describe('onboarding client', () => {
       hasNative: false,
       hasTeam: false,
       hasConnectedRuntime: false,
+    })
+  })
+
+  describe('fetchFirstRunEnvironmentProviders', () => {
+    const providers = [
+      {
+        id: 'anthropic',
+        connected: true,
+        saved: false,
+        fromEnvironment: true,
+        poweredRuntimes: [],
+      },
+      { id: 'openai', connected: true, saved: true, fromEnvironment: false, poweredRuntimes: [] },
+      { id: 'groq', connected: false, saved: false, fromEnvironment: false, poweredRuntimes: [] },
+    ]
+
+    it('lists the providers the environment supplies while the setting is on', async () => {
+      const fetchMock = stubFetch(async () =>
+        jsonResponse({ providers, firstRunEnvironmentKeys: true }),
+      )
+      const got = await fetchFirstRunEnvironmentProviders()
+      expect(got.map((p) => p.id)).toEqual(['anthropic'])
+      expect(fetchMock.mock.calls[0]![0]).toBe('/api/providers')
+    })
+
+    it('lists none with the setting off, from an older server, or on error', async () => {
+      stubFetch(async () => jsonResponse({ providers, firstRunEnvironmentKeys: false }))
+      expect(await fetchFirstRunEnvironmentProviders()).toEqual([])
+      stubFetch(async () => jsonResponse({ providers }))
+      expect(await fetchFirstRunEnvironmentProviders()).toEqual([])
+      stubFetch(async () => jsonResponse({}, { ok: false, status: 500 }))
+      expect(await fetchFirstRunEnvironmentProviders()).toEqual([])
     })
   })
 })

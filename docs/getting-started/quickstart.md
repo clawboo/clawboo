@@ -85,6 +85,8 @@ No key is needed, and the model runs on your computer.
 
 </Tabs>
 
+On an install where an administrator supplies keys through the server's environment, a provider card may read **Set by the environment**. Pick it and click **Continue**: there is no key to paste, and Clawboo checks the key the server holds without saving it.
+
 **You should see** the **Add more runtimes** screen. If a check fails, the reason appears on the screen instead; see [If something goes wrong](#if-something-goes-wrong).
 
 </Step>
