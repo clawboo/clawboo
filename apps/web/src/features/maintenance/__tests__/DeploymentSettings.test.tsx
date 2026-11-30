@@ -103,6 +103,32 @@ describe('DeploymentSettings', () => {
     expect(row.querySelector('[role="switch"]')).toBeNull()
   })
 
+  it('shows whether first run takes provider keys from the environment, read-only', async () => {
+    const firstRun = (value: boolean): EffectiveSetting => ({
+      key: 'firstRunEnvironmentKeys',
+      value,
+      source: value ? 'file' : 'default',
+      pinned: value,
+      userEditable: false,
+      env: 'CLAWBOO_FIRST_RUN_ENVIRONMENT_KEYS',
+    })
+    apiFetch.mockImplementation(() => json({ settings: [...settings().settings, firstRun(false)] }))
+    render(<DeploymentSettings />)
+    const off = await screen.findByTestId('deployment-firstRunEnvironmentKeys')
+    expect(off).toHaveTextContent('Off')
+    expect(off).not.toHaveTextContent('Set by your administrator')
+    cleanup()
+
+    apiFetch.mockImplementation(() => json({ settings: [...settings().settings, firstRun(true)] }))
+    render(<DeploymentSettings />)
+    const on = await screen.findByTestId('deployment-firstRunEnvironmentKeys')
+    expect(on).toHaveTextContent('On')
+    expect(screen.getByTestId('pinned-firstRunEnvironmentKeys')).toHaveTextContent(
+      'Set by your administrator',
+    )
+    expect(on.querySelector('[role="switch"]')).toBeNull()
+  })
+
   it("lists the model providers an administrator pointed elsewhere, else each one's own", async () => {
     const extra = (key: string, value: string | null, env: string): EffectiveSetting =>
       ({

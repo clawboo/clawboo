@@ -114,6 +114,26 @@ export async function fetchProviders(): Promise<ProviderStatus[]> {
   }
 }
 
+/** The providers first run offers with no key field: those whose key the
+ *  server's environment supplies, while the administrator's
+ *  `firstRunEnvironmentKeys` setting is on. Empty with the setting off, from a
+ *  server that predates it, and on any error, so first run asks for a key as
+ *  it always has. */
+export async function fetchFirstRunEnvironmentProviders(): Promise<ProviderStatus[]> {
+  try {
+    const res = await apiFetch('/api/providers')
+    if (!res.ok) return []
+    const body = (await res.json()) as {
+      providers?: ProviderStatus[]
+      firstRunEnvironmentKeys?: unknown
+    }
+    if (body.firstRunEnvironmentKeys !== true) return []
+    return (body.providers ?? []).filter((p) => p.fromEnvironment === true)
+  } catch {
+    return []
+  }
+}
+
 /** POST /api/providers/:id/connect — stores the key in both stores (vault + OpenClaw .env). */
 export async function connectProvider(id: string, apiKey: string): Promise<ProviderMutationResult> {
   try {

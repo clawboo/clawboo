@@ -32,6 +32,7 @@ type SettingKey =
   | 'disableBrowserAutostart'
   | 'catalogIndexUrl'
   | 'proxyIdentity'
+  | 'firstRunEnvironmentKeys'
   | ProviderAddressKey
 
 export interface EffectiveSetting {
@@ -207,6 +208,7 @@ export function DeploymentSettings() {
   const browsers = byKey.get('disableBrowserAutostart')
   const catalog = byKey.get('catalogIndexUrl')
   const proxyIdentity = byKey.get('proxyIdentity')
+  const firstRunKeys = byKey.get('firstRunEnvironmentKeys')
 
   return (
     <SectionCard label="Deployment" data-testid="deployment-settings">
@@ -244,6 +246,15 @@ export function DeploymentSettings() {
           </Row>
         )}
         <ProviderAddresses settings={settings} />
+        {firstRunKeys && (
+          <Row
+            title="Provider keys from the environment at first run"
+            description="First run counts a provider key set in the server's environment as connected, with no key typed and nothing stored."
+            setting={firstRunKeys}
+          >
+            <Value>{firstRunKeys.value === true ? 'On' : 'Off'}</Value>
+          </Row>
+        )}
         {proxyIdentity && (
           <Row
             title="Sign-in proxy"

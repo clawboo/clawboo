@@ -8,6 +8,13 @@
 // vault via the runtime connect route — never directly. This step no longer
 // creates a team: real team selection + deployment is the NEXT step (the user
 // picks a template from the marketplace and deploys it).
+//
+// A key from the server's environment: while the administrator's
+// `firstRunEnvironmentKeys` setting is on, each provider whose key the
+// environment supplies reads "Set by the environment", with no key field and no
+// ChatGPT sign-in to pick instead. Continue checks that key (at the provider's
+// base URL, like a typed one) and connects with nothing stored, through the
+// connect route's keyless reuse. With the setting off this step is unchanged.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -32,6 +39,8 @@ import { ChatGptConnected, ChatGptSignIn } from '@/features/runtimes/ChatGptSign
 import { InstalledAck } from '@/features/runtimes/InstalledAck'
 import {
   connectRuntime,
+  fetchFirstRunEnvironmentProviders,
+  fetchProviderModels,
   fetchProviderModelsWithKey,
   fetchRuntimes,
   healthcheckNativeKey,
@@ -87,6 +96,14 @@ const CONNECT_SUBTITLE =
   'OpenClaw, Hermes and Claude Code when they run on the same provider. ' +
   "Next, you'll pick and deploy your first team."
 
+/** The key-based providers this step offers, in the order it shows them: the
+ *  primary cards, then "More providers". The first one the environment supplies
+ *  is picked for the person when first run takes keys from the environment. */
+const KEYED_PROVIDER_ORDER: string[] = [
+  ...PROVIDER_CARDS.filter((p) => p.id !== 'ollama').map((p) => p.id),
+  ...NATIVE_MORE_PROVIDERS.map((p) => p.id),
+]
+
 type TestState = { phase: 'idle' | 'testing' | 'ok' | 'fail'; message?: string }
 
 /** Continue runs two awaits back to back — verify the credential, then store it.
@@ -131,6 +148,19 @@ function CommandRow({
   )
 }
 
+/** A provider card's line when the server's environment supplies its key. */
+function SetByEnvironment({ testId, size }: { testId: string; size: number }) {
+  return (
+    <span
+      className="flex items-center gap-1 truncate font-medium"
+      style={{ color: 'var(--mint)', fontSize: size }}
+      data-testid={testId}
+    >
+      <Check size={size} strokeWidth={2.5} /> Set by the environment
+    </span>
+  )
+}
+
 export interface ConfigureNativeStepProps {
   /** Fired with the connected provider + chosen model once the key is stored in
    *  the vault. The wizard then advances to real team selection. */
@@ -146,6 +176,11 @@ export function ConfigureNativeStep({ onConnected, onBack }: ConfigureNativeStep
   // A non-ollama provider id — one of the primary cards OR an extra ("more") provider.
   const [provider, setProvider] = useState<string>('openai')
   const [useOllama, setUseOllama] = useState(false)
+  // The providers whose key the server's environment supplies, by id, with the
+  // variable that holds it (a name, never the value). Empty unless the
+  // administrator's `firstRunEnvironmentKeys` setting is on.
+  const [envProviders, setEnvProviders] = useState<ReadonlyMap<string, string>>(() => new Map())
+  const fromEnv = !useOllama && envProviders.has(provider)
   const [showMore, setShowMore] = useState(false)
   const [apiKey, setApiKey] = useState('')
   const [showKey, setShowKey] = useState(false)
@@ -181,7 +216,8 @@ export function ConfigureNativeStep({ onConnected, onBack }: ConfigureNativeStep
   // re-subscribing the callback (the onLoggedInRef precedent).
   const codexPhaseRef = useRef(codexPhase)
   codexPhaseRef.current = codexPhase
-  const chatgptActive = !useOllama && provider === 'openai' && authMethod === 'chatgpt'
+  // A key the environment supplies is the OpenAI method: there is no other to pick.
+  const chatgptActive = !useOllama && provider === 'openai' && authMethod === 'chatgpt' && !fromEnv
 
   const refreshCodex = useCallback(async () => {
     // Only flash the spinner on a COLD probe; a re-probe (e.g. toggling the
@@ -249,31 +285,50 @@ export function ConfigureNativeStep({ onConnected, onBack }: ConfigureNativeStep
   // the models the local daemon has actually pulled.
   const openrouter = useOpenRouterModels()
   const ollama = useOllamaModels(useOllama)
-  const [liveModels, setLiveModels] = useState<{ id: string; label: string }[]>([])
+  // Each list is kept with the provider it lists, so right after a switch the
+  // step neither shows nor picks from the previous provider's models while the
+  // new provider's list loads (or when it comes back empty).
+  const [live, setLive] = useState<{ provider: string; models: { id: string; label: string }[] }>({
+    provider: '',
+    models: NO_MODELS,
+  })
+  const liveModels = live.provider === provider ? live.models : NO_MODELS
 
   useEffect(() => {
     // Ollama is local (no list to fetch); OpenRouter has its own keyless public
     // list. Every other provider enumerates its models with the typed key.
     if (useOllama || provider === 'openrouter') {
-      setLiveModels([])
+      setLive({ provider, models: NO_MODELS })
       return
+    }
+    // A key from the environment: the server lists the models with it, so the
+    // browser never holds it.
+    if (fromEnv) {
+      let cancelled = false
+      void fetchProviderModels(provider).then((models) => {
+        if (!cancelled) setLive({ provider, models })
+      })
+      return () => {
+        cancelled = true
+      }
     }
     const key = apiKey.trim()
     if (key.length < 20) {
-      setLiveModels([]) // wait for a plausibly-complete key before sending it
+      // Wait for a plausibly-complete key before sending it.
+      setLive({ provider, models: NO_MODELS })
       return
     }
     let cancelled = false
     const timer = setTimeout(() => {
       void fetchProviderModelsWithKey(provider, key).then((models) => {
-        if (!cancelled) setLiveModels(models)
+        if (!cancelled) setLive({ provider, models })
       })
     }, 700)
     return () => {
       cancelled = true
       clearTimeout(timer)
     }
-  }, [provider, apiKey, useOllama])
+  }, [provider, apiKey, useOllama, fromEnv])
 
   // Once a live list loads, ensure a REAL model is selected — the static
   // recommended default for an extra provider may not be a current model id.
@@ -322,29 +377,77 @@ export function ConfigureNativeStep({ onConnected, onBack }: ConfigureNativeStep
   const placeholder =
     moreProvider?.placeholder ?? PROVIDERS.find((p) => p.id === provider)?.placeholder ?? 'sk-…'
   const keyUrl = moreProvider?.keyUrl ?? getKeyUrl(provider)
-  const canSubmit = useOllama || (chatgptActive ? codexPhase === 'ready' : apiKey.trim().length > 0)
+  const canSubmit =
+    useOllama || fromEnv || (chatgptActive ? codexPhase === 'ready' : apiKey.trim().length > 0)
 
   // Editing the key invalidates BOTH the verdict and the failure it produced —
   // that's what makes `test.phase === 'ok'` a sound "this exact key verified".
+  // The count goes up with every such change, so a Test still in flight for the
+  // old key cannot mark the new one verified when its answer lands.
+  const credentialRef = useRef(0)
   const resetTest = useCallback(() => {
+    credentialRef.current += 1
     setTest({ phase: 'idle' })
     setVerifyFail(null)
     setMissingModel(null)
   }, [])
 
-  const selectProvider = useCallback((id: string) => {
-    if (id === 'ollama') {
-      setUseOllama(true)
-    } else {
-      setUseOllama(false)
-      setProvider(id)
+  // Set once the person picks a provider, so the environment's answer, which
+  // arrives after the first paint, never takes their choice away.
+  const userPickedRef = useRef(false)
+  const chooseProvider = useCallback(
+    (id: string) => {
+      if (id === 'ollama') {
+        setUseOllama(true)
+      } else {
+        setUseOllama(false)
+        setProvider(id)
+      }
+      setModel(nativeLeaderModelFor(id)) // switch to the new provider's recommended model
+      resetTest()
+      setError(null)
+    },
+    [resetTest],
+  )
+  const selectProvider = useCallback(
+    (id: string) => {
+      userPickedRef.current = true
+      chooseProvider(id)
+    },
+    [chooseProvider],
+  )
+
+  // Which providers the environment supplies, while first run takes keys from it.
+  // The first one in the step's own order is picked, unless the person already
+  // picked one, and "More providers" opens when it is there.
+  useEffect(() => {
+    let cancelled = false
+    void fetchFirstRunEnvironmentProviders().then((list) => {
+      if (cancelled) return
+      const offered = new Map(
+        list
+          .filter((p) => KEYED_PROVIDER_ORDER.includes(p.id))
+          .map((p) => [p.id, p.envVar ?? ''] as const),
+      )
+      if (offered.size === 0) return
+      setEnvProviders(offered)
+      if (userPickedRef.current) return
+      const first = KEYED_PROVIDER_ORDER.find((id) => offered.has(id))
+      if (!first) return
+      if (nativeMoreProvider(first)) setShowMore(true)
+      chooseProvider(first)
+    })
+    return () => {
+      cancelled = true
     }
-    setModel(nativeLeaderModelFor(id)) // switch to the new provider's recommended model
-    setTest({ phase: 'idle' })
-    setError(null)
-    setVerifyFail(null)
-    setMissingModel(null)
-  }, [])
+  }, [chooseProvider])
+
+  // The environment's answer can turn the selected provider's key into the
+  // server's after someone already tested a typed one. That verdict was about
+  // the typed key, so it goes, and Continue checks the environment's key first.
+  useEffect(() => {
+    resetTest()
+  }, [fromEnv, resetTest])
 
   // For Ollama the check covers the model too, so a different pick needs a new
   // one. A key provider's verdict is about the key alone and stands.
@@ -352,17 +455,18 @@ export function ConfigureNativeStep({ onConnected, onBack }: ConfigureNativeStep
     (id: string) => {
       setModel(id)
       if (!useOllama) return
-      setTest({ phase: 'idle' })
-      setVerifyFail(null)
-      setMissingModel(null)
+      resetTest()
     },
-    [useOllama],
+    [useOllama, resetTest],
   )
 
   const handleTest = useCallback(async () => {
+    const credential = credentialRef.current
     setTest({ phase: 'testing' })
     setError(null)
     const r = await healthcheckNativeKey(effectiveProvider, apiKey.trim())
+    // The key changed while this one was being checked: this answer is not about it.
+    if (credentialRef.current !== credential) return
     setTest(
       r.ok ? { phase: 'ok' } : { phase: 'fail', message: r.error ?? 'Could not verify the key.' },
     )
@@ -390,9 +494,10 @@ export function ConfigureNativeStep({ onConnected, onBack }: ConfigureNativeStep
       if (!opts?.skipVerify && test.phase !== 'ok') {
         setSubmitPhase('verifying')
         // Ollama also checks the chosen model is pulled; a key provider ignores it.
+        // A key from the environment sends none: the server checks the key it holds.
         const h = await healthcheckNativeKey(
           effectiveProvider,
-          apiKey.trim(),
+          fromEnv ? '' : apiKey.trim(),
           useOllama ? model : undefined,
         )
         if (!h.ok) {
@@ -408,7 +513,13 @@ export function ConfigureNativeStep({ onConnected, onBack }: ConfigureNativeStep
       }
       setSubmitPhase('connecting')
       // 1. Store the key in the encrypted vault (the multi-provider native slot).
-      const c = await connectRuntime('clawboo-native', apiKey.trim(), effectiveProvider)
+      //    A key from the environment sends none, which connects on the key the
+      //    server already holds and stores nothing (the connect route's keyless reuse).
+      const c = await connectRuntime(
+        'clawboo-native',
+        fromEnv ? '' : apiKey.trim(),
+        effectiveProvider,
+      )
       if (!c.ok) {
         setSubmitPhase('idle')
         setError(c.error ?? 'Failed to save the key')
@@ -427,6 +538,7 @@ export function ConfigureNativeStep({ onConnected, onBack }: ConfigureNativeStep
       chatgptActive,
       apiKey,
       effectiveProvider,
+      fromEnv,
       useOllama,
       model,
       onConnected,
@@ -509,9 +621,13 @@ export function ConfigureNativeStep({ onConnected, onBack }: ConfigureNativeStep
                 >
                   {p.name}
                 </span>
-                <span className="block truncate text-[12px]" style={{ color: muted(0.5) }}>
-                  {p.desc}
-                </span>
+                {envProviders.has(p.id) ? (
+                  <SetByEnvironment testId={`native-provider-${p.id}-env`} size={12} />
+                ) : (
+                  <span className="block truncate text-[12px]" style={{ color: muted(0.5) }}>
+                    {p.desc}
+                  </span>
+                )}
               </span>
             </button>
           )
@@ -584,9 +700,13 @@ export function ConfigureNativeStep({ onConnected, onBack }: ConfigureNativeStep
                     >
                       {p.name}
                     </span>
-                    <span className="block truncate text-[11.5px]" style={{ color: muted(0.5) }}>
-                      {p.desc}
-                    </span>
+                    {envProviders.has(p.id) ? (
+                      <SetByEnvironment testId={`native-provider-${p.id}-env`} size={11.5} />
+                    ) : (
+                      <span className="block truncate text-[11.5px]" style={{ color: muted(0.5) }}>
+                        {p.desc}
+                      </span>
+                    )}
                   </span>
                 </button>
               )
@@ -599,7 +719,7 @@ export function ConfigureNativeStep({ onConnected, onBack }: ConfigureNativeStep
           economical path; a ChatGPT subscription is NOT an API key). The ChatGPT
           method connects the CODEX runtime via the user's own terminal `codex
           login` — clawboo never automates the OAuth exchange. */}
-      {!useOllama && provider === 'openai' ? (
+      {!useOllama && provider === 'openai' && !fromEnv ? (
         <div
           className="mt-5 grid grid-cols-2 gap-3"
           role="radiogroup"
@@ -759,8 +879,39 @@ export function ConfigureNativeStep({ onConnected, onBack }: ConfigureNativeStep
         </div>
       ) : null}
 
-      {/* API key (hidden when using Ollama or the ChatGPT sign-in method) */}
-      {!useOllama && !chatgptActive ? (
+      {/* API key (hidden when using Ollama or the ChatGPT sign-in method). A key
+          from the environment has nothing to type, and nothing to store over it. */}
+      {fromEnv ? (
+        <div
+          className="surface-raised-tier mt-5 flex items-start gap-3 rounded-xl px-3.5 py-3"
+          data-testid="native-env-key"
+        >
+          <span
+            className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full"
+            style={{ background: 'var(--mint)', color: 'var(--background)' }}
+          >
+            <Check size={12} strokeWidth={3} />
+          </span>
+          <span className="min-w-0">
+            <span
+              className="block text-[13px] font-semibold"
+              style={{ color: 'var(--foreground)' }}
+            >
+              Set by the environment
+            </span>
+            <span className="block text-[12.5px] leading-snug" style={{ color: muted(0.55) }}>
+              This server supplies the key
+              {envProviders.get(provider) ? (
+                <>
+                  {' '}
+                  in <code className="font-mono">{envProviders.get(provider)}</code>
+                </>
+              ) : null}
+              , so there is nothing to type here. Continue checks that it works.
+            </span>
+          </span>
+        </div>
+      ) : !useOllama && !chatgptActive ? (
         <div className="mt-5 flex flex-col gap-2">
           <div className="flex items-center justify-between">
             <label
@@ -936,6 +1087,14 @@ export function ConfigureNativeStep({ onConnected, onBack }: ConfigureNativeStep
                 <span className="font-semibold">Ollama isn&rsquo;t answering.</span> Start it and
                 try again. Clawboo runs your agents on your own machine, so Ollama has to be
                 running. {ollamaDetail}
+              </>
+            ) : fromEnv ? (
+              <>
+                <span className="font-semibold">
+                  The key from the environment didn&rsquo;t verify. Continue anyway, or ask whoever
+                  runs this server to check it.
+                </span>{' '}
+                {verifyFail}
               </>
             ) : (
               <>

@@ -17,6 +17,7 @@ import { server } from '../../../__vitest__/mswServer'
 import { ConfigureNativeStep } from '../steps/ConfigureNativeStep'
 
 import { axe } from '@/__vitest__/axe'
+import { nativeLeaderModelFor } from '@/lib/nativeModelCatalog'
 
 afterEach(() => cleanup())
 
@@ -726,6 +727,305 @@ describe('ConfigureNativeStep', () => {
       await waitFor(() => expect(onConnected).toHaveBeenCalled())
       expect(onConnected.mock.calls[0]![0]).toBe('openai')
       expect(connectBody).toEqual({ apiKey: 'sk-openai-test-key-000000', provider: 'openai' })
+    })
+  })
+
+  // While the administrator's `firstRunEnvironmentKeys` setting is on, a provider
+  // whose key the server's environment supplies is connected already: no key field,
+  // the server checks the key it holds, and Continue stores nothing.
+  describe('a key from the server environment', () => {
+    const envProvider = (id: string, envVar: string) => ({
+      id,
+      connected: true,
+      saved: false,
+      fromEnvironment: true,
+      envVar,
+      poweredRuntimes: ['Clawboo Native', 'OpenClaw'],
+    })
+    const providersAnswer = (on: boolean, list = [envProvider('anthropic', 'ANTHROPIC_API_KEY')]) =>
+      http.get('/api/providers', () =>
+        HttpResponse.json({ providers: list, firstRunEnvironmentKeys: on }),
+      )
+
+    it('picks the provider, says the environment sets it, and offers no key field', async () => {
+      server.use(providersAnswer(true))
+      render(<ConfigureNativeStep onConnected={vi.fn()} onBack={vi.fn()} />)
+      await waitFor(() =>
+        expect(screen.getByTestId('native-provider-anthropic')).toHaveAttribute(
+          'aria-checked',
+          'true',
+        ),
+      )
+      expect(screen.getByTestId('native-provider-anthropic-env')).toHaveTextContent(
+        'Set by the environment',
+      )
+      expect(screen.getByTestId('native-env-key')).toHaveTextContent('ANTHROPIC_API_KEY')
+      expect(screen.queryByTestId('native-api-key')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('native-test-connection')).not.toBeInTheDocument()
+      expect(screen.getByTestId('native-continue')).toBeEnabled()
+    })
+
+    it('Continue checks the server key and connects with no key sent, so nothing is stored', async () => {
+      const onConnected = vi.fn()
+      let healthBody: Record<string, unknown> | null = null
+      let connectBody: Record<string, unknown> | null = null
+      let modelBody: Record<string, unknown> | null = null
+      let modelsListed = false
+      server.use(
+        providersAnswer(true),
+        http.get('/api/providers/anthropic/models', () => {
+          modelsListed = true
+          return HttpResponse.json({
+            models: [{ id: 'claude-sonnet-5', label: 'Claude Sonnet 5' }],
+          })
+        }),
+        http.post(HEALTHCHECK, async ({ request }) => {
+          healthBody = (await request.json()) as Record<string, unknown>
+          return HttpResponse.json({ ok: true })
+        }),
+        http.post('/api/runtimes/clawboo-native/connect', async ({ request }) => {
+          connectBody = (await request.json()) as Record<string, unknown>
+          return HttpResponse.json({ ok: true, connectionState: 'ready' })
+        }),
+        http.post('/api/onboarding/native-leader-model', async ({ request }) => {
+          modelBody = (await request.json()) as Record<string, unknown>
+          return HttpResponse.json({ ok: true })
+        }),
+      )
+      render(<ConfigureNativeStep onConnected={onConnected} onBack={vi.fn()} />)
+      await screen.findByTestId('native-env-key')
+      await waitFor(() => expect(modelsListed).toBe(true))
+      await userEvent.click(screen.getByTestId('native-continue'))
+
+      await waitFor(() => expect(onConnected).toHaveBeenCalledWith('anthropic', 'claude-sonnet-5'))
+      expect(healthBody).toEqual({ provider: 'anthropic', apiKey: '' })
+      // No apiKey: the connect route's keyless reuse, which stores nothing.
+      expect(connectBody).toEqual({ provider: 'anthropic' })
+      await waitFor(() =>
+        expect(modelBody).toEqual({ provider: 'anthropic', model: 'claude-sonnet-5' }),
+      )
+    })
+
+    it('a failed check shows the reason inline, connects nothing, and can be overridden', async () => {
+      const onConnected = vi.fn()
+      let connectBody: Record<string, unknown> | null = null
+      server.use(
+        providersAnswer(true),
+        healthcheckFails('Invalid API key.'),
+        http.post('/api/runtimes/clawboo-native/connect', async ({ request }) => {
+          connectBody = (await request.json()) as Record<string, unknown>
+          return HttpResponse.json({ ok: true, connectionState: 'ready' })
+        }),
+      )
+      render(<ConfigureNativeStep onConnected={onConnected} onBack={vi.fn()} />)
+      await screen.findByTestId('native-env-key')
+      await userEvent.click(screen.getByTestId('native-continue'))
+
+      const alert = await screen.findByTestId('native-verify-failed')
+      expect(alert).toHaveTextContent(/The key from the environment didn.t verify/)
+      expect(alert).toHaveTextContent('Invalid API key.')
+      expect(connectBody).toBeNull()
+      expect(onConnected).not.toHaveBeenCalled()
+
+      await userEvent.click(screen.getByTestId('native-continue-anyway'))
+      await waitFor(() => expect(onConnected).toHaveBeenCalledWith('anthropic', 'claude-sonnet-5'))
+      expect(connectBody).toEqual({ provider: 'anthropic' })
+    })
+
+    it('OpenAI from the environment offers neither a key field nor a ChatGPT sign-in to pick', async () => {
+      server.use(providersAnswer(true, [envProvider('openai', 'OPENAI_API_KEY')]))
+      render(<ConfigureNativeStep onConnected={vi.fn()} onBack={vi.fn()} />)
+      await screen.findByTestId('native-env-key')
+      expect(screen.getByTestId('native-provider-openai')).toHaveAttribute('aria-checked', 'true')
+      expect(screen.queryByTestId('native-auth-chatgpt')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('native-chatgpt-panel')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('native-api-key')).not.toBeInTheDocument()
+    })
+
+    it('opens "More providers" when the provider the environment supplies is there', async () => {
+      server.use(providersAnswer(true, [envProvider('groq', 'GROQ_API_KEY')]))
+      render(<ConfigureNativeStep onConnected={vi.fn()} onBack={vi.fn()} />)
+      const groq = await screen.findByTestId('native-provider-groq')
+      await waitFor(() => expect(groq).toHaveAttribute('aria-checked', 'true'))
+      expect(screen.getByTestId('native-provider-groq-env')).toBeInTheDocument()
+      expect(screen.getByTestId('native-env-key')).toHaveTextContent('GROQ_API_KEY')
+    })
+
+    it('keeps a provider the person picked before the answer arrived', async () => {
+      let release: (() => void) | undefined
+      const gate = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      server.use(
+        http.get('/api/providers', async () => {
+          await gate
+          return HttpResponse.json({
+            providers: [envProvider('anthropic', 'ANTHROPIC_API_KEY')],
+            firstRunEnvironmentKeys: true,
+          })
+        }),
+      )
+      render(<ConfigureNativeStep onConnected={vi.fn()} onBack={vi.fn()} />)
+      await userEvent.click(screen.getByTestId('native-provider-openrouter'))
+      release!()
+      await screen.findByTestId('native-provider-anthropic-env')
+      expect(screen.getByTestId('native-provider-openrouter')).toHaveAttribute(
+        'aria-checked',
+        'true',
+      )
+      expect(screen.getByTestId('native-api-key')).toBeInTheDocument()
+      // Picking it afterwards is still the no-key path.
+      await userEvent.click(screen.getByTestId('native-provider-anthropic'))
+      expect(screen.getByTestId('native-env-key')).toBeInTheDocument()
+    })
+
+    it('a switch to another provider from the environment never keeps a model from the last one', async () => {
+      const onConnected = vi.fn()
+      let modelBody: Record<string, unknown> | null = null
+      server.use(
+        providersAnswer(true, [
+          envProvider('openai', 'OPENAI_API_KEY'),
+          envProvider('anthropic', 'ANTHROPIC_API_KEY'),
+        ]),
+        http.get('/api/providers/openai/models', () =>
+          HttpResponse.json({ models: [{ id: 'gpt-from-env', label: 'GPT From Env' }] }),
+        ),
+        // Anthropic's list comes back empty, so nothing replaces OpenAI's.
+        http.get('/api/providers/anthropic/models', () => HttpResponse.json({ models: [] })),
+        healthcheckOk(),
+        http.post('/api/runtimes/clawboo-native/connect', () =>
+          HttpResponse.json({ ok: true, connectionState: 'ready' }),
+        ),
+        http.post('/api/onboarding/native-leader-model', async ({ request }) => {
+          modelBody = (await request.json()) as Record<string, unknown>
+          return HttpResponse.json({ ok: true })
+        }),
+      )
+      render(<ConfigureNativeStep onConnected={onConnected} onBack={vi.fn()} />)
+      await waitFor(() =>
+        expect(screen.getByTestId('native-model-select')).toHaveTextContent('GPT From Env'),
+      )
+      await userEvent.click(screen.getByTestId('native-provider-anthropic'))
+      await userEvent.click(screen.getByTestId('native-continue'))
+
+      const recommended = nativeLeaderModelFor('anthropic')
+      await waitFor(() => expect(onConnected).toHaveBeenCalledWith('anthropic', recommended))
+      await waitFor(() => expect(modelBody).toEqual({ provider: 'anthropic', model: recommended }))
+    })
+
+    it('a typed key tested before the answer arrived does not stand in for the environment key', async () => {
+      let release: (() => void) | undefined
+      const gate = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      const onConnected = vi.fn()
+      const healthBodies: Record<string, unknown>[] = []
+      let connectBody: Record<string, unknown> | null = null
+      server.use(
+        http.get('/api/providers', async () => {
+          await gate
+          return HttpResponse.json({
+            providers: [envProvider('anthropic', 'ANTHROPIC_API_KEY')],
+            firstRunEnvironmentKeys: true,
+          })
+        }),
+        http.post(HEALTHCHECK, async ({ request }) => {
+          healthBodies.push((await request.json()) as Record<string, unknown>)
+          return HttpResponse.json({ ok: true })
+        }),
+        http.post('/api/runtimes/clawboo-native/connect', async ({ request }) => {
+          connectBody = (await request.json()) as Record<string, unknown>
+          return HttpResponse.json({ ok: true, connectionState: 'ready' })
+        }),
+        http.post('/api/onboarding/native-leader-model', () => HttpResponse.json({ ok: true })),
+      )
+      render(<ConfigureNativeStep onConnected={onConnected} onBack={vi.fn()} />)
+      await userEvent.click(screen.getByTestId('native-provider-anthropic'))
+      await userEvent.type(screen.getByTestId('native-api-key'), SECRET)
+      await userEvent.click(screen.getByTestId('native-test-connection'))
+      await screen.findByText('Key works')
+
+      release!()
+      await screen.findByTestId('native-env-key')
+      expect(screen.queryByText('Key works')).not.toBeInTheDocument()
+      await userEvent.click(screen.getByTestId('native-continue'))
+
+      await waitFor(() => expect(onConnected).toHaveBeenCalled())
+      // The environment's key was checked on its own before the keyless connect.
+      expect(healthBodies).toEqual([
+        { provider: 'anthropic', apiKey: SECRET },
+        { provider: 'anthropic', apiKey: '' },
+      ])
+      expect(connectBody).toEqual({ provider: 'anthropic' })
+    })
+
+    it('a typed-key test still running when the answer arrives cannot mark the environment key verified', async () => {
+      let releaseProviders: (() => void) | undefined
+      const providersGate = new Promise<void>((resolve) => {
+        releaseProviders = resolve
+      })
+      let releaseCheck: (() => void) | undefined
+      const checkGate = new Promise<void>((resolve) => {
+        releaseCheck = resolve
+      })
+      const onConnected = vi.fn()
+      const healthBodies: Record<string, unknown>[] = []
+      server.use(
+        http.get('/api/providers', async () => {
+          await providersGate
+          return HttpResponse.json({
+            providers: [envProvider('anthropic', 'ANTHROPIC_API_KEY')],
+            firstRunEnvironmentKeys: true,
+          })
+        }),
+        http.post(HEALTHCHECK, async ({ request }) => {
+          const body = (await request.json()) as Record<string, unknown>
+          healthBodies.push(body)
+          if (body['apiKey'] === SECRET) await checkGate
+          return HttpResponse.json({ ok: true })
+        }),
+        http.post('/api/runtimes/clawboo-native/connect', () =>
+          HttpResponse.json({ ok: true, connectionState: 'ready' }),
+        ),
+        http.post('/api/onboarding/native-leader-model', () => HttpResponse.json({ ok: true })),
+      )
+      render(<ConfigureNativeStep onConnected={onConnected} onBack={vi.fn()} />)
+      await userEvent.click(screen.getByTestId('native-provider-anthropic'))
+      await userEvent.type(screen.getByTestId('native-api-key'), SECRET)
+      await userEvent.click(screen.getByTestId('native-test-connection'))
+      await waitFor(() => expect(healthBodies).toHaveLength(1))
+
+      releaseProviders!()
+      await screen.findByTestId('native-env-key')
+      releaseCheck!()
+      // Let the typed key's late answer land.
+      await new Promise((r) => setTimeout(r, 50))
+      await userEvent.click(screen.getByTestId('native-continue'))
+
+      await waitFor(() => expect(onConnected).toHaveBeenCalled())
+      expect(healthBodies).toEqual([
+        { provider: 'anthropic', apiKey: SECRET },
+        { provider: 'anthropic', apiKey: '' },
+      ])
+    })
+
+    it('with the setting off, a key in the environment changes nothing', async () => {
+      server.use(providersAnswer(false))
+      render(<ConfigureNativeStep onConnected={vi.fn()} onBack={vi.fn()} />)
+      await userEvent.click(screen.getByTestId('native-provider-anthropic'))
+      expect(screen.queryByTestId('native-provider-anthropic-env')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('native-env-key')).not.toBeInTheDocument()
+      expect(screen.getByTestId('native-api-key')).toBeInTheDocument()
+      expect(screen.getByTestId('native-continue')).toBeDisabled()
+    })
+
+    it('with the setting off, OpenAI stays the default with the ChatGPT sign-in', async () => {
+      server.use(providersAnswer(false))
+      render(<ConfigureNativeStep onConnected={vi.fn()} onBack={vi.fn()} />)
+      // Give the providers read time to land; it must not move the selection.
+      await new Promise((r) => setTimeout(r, 50))
+      expect(screen.getByTestId('native-provider-openai')).toHaveAttribute('aria-checked', 'true')
+      expect(screen.getByTestId('native-auth-chatgpt')).toBeInTheDocument()
     })
   })
 })
