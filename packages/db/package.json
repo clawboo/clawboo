@@ -46,14 +46,14 @@
     "@noble/ed25519": "^3.2.0",
     "better-sqlite3": "^12.11.1",
     "drizzle-orm": "^0.45.4",
-    "zod": "^3.25.0"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@clawboo/tsconfig": "workspace:*",
     "@types/better-sqlite3": "^7.6.0",
     "@types/node": "^26.6.6",
     "drizzle-kit": "^0.31.11",
-    "tsup": "^8.4.0",
-    "typescript": "^6.0.3"
+    "tsup": "^9.0.0",
+    "typescript": "^7.0.2"
   }
 }
