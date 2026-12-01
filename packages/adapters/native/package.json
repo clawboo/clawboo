@@ -38,12 +38,12 @@
   },
   "dependencies": {
     "@clawboo/executor": "workspace:*",
-    "zod": "^3.25.0"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@clawboo/tsconfig": "workspace:*",
-    "tsup": "^8.4.0",
-    "typescript": "^6.0.3",
-    "vitest": "^3.2.7"
+    "tsup": "^9.0.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.5"
   }
 }
