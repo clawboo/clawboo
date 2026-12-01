@@ -40,12 +40,12 @@
   "dependencies": {
     "@clawboo/config": "workspace:*",
     "@noble/ed25519": "^3.2.0",
-    "ws": "^8.21.3"
+    "ws": "^8.23.0"
   },
   "devDependencies": {
     "@clawboo/tsconfig": "workspace:*",
     "@types/node": "^26.6.6",
-    "@types/ws": "^8.5.0",
+    "@types/ws": "^8.18.2",
     "tsup": "^8.4.0",
     "typescript": "^6.0.3",
     "vitest": "^3.2.7"
