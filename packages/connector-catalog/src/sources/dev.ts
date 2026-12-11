@@ -359,4 +359,40 @@ export const DEV_CONNECTORS: ConnectorDefinition[] = [
     tags: ['cloudflare', 'workers', 'dns', 'deploy'],
     homepage: 'https://github.com/cloudflare/mcp-server-cloudflare',
   },
+  {
+    slug: 'floo',
+    displayName: 'Floo',
+    description:
+      'Build and run production web apps: hosting, Postgres, auth, scheduled jobs, and storage.',
+    category: 'dev',
+    provenance: 'curated',
+    launch: { transport: 'streamable-http', url: 'https://api.getfloo.com/mcp' },
+    auth: {
+      kind: 'bearer',
+      inputs: [
+        {
+          key: 'FLOO_KEY',
+          label: 'Floo API key',
+          description: 'A Floo API key for the account your agents should deploy to.',
+          docsUrl: 'https://getfloo.com/docs/guides/mcp',
+          required: true,
+          secret: true,
+        },
+      ],
+      scopesRationale: 'Your Floo API key grants access to the apps and data in your Floo account.',
+      setupGuide: {
+        console: 'Floo',
+        url: 'https://getfloo.com/docs/guides/mcp',
+        steps: [
+          'Open the Floo MCP guide and sign in to Floo.',
+          'Create or copy an API key for your account.',
+          'Paste it back here to connect.',
+        ],
+      },
+    },
+    egressAllow: ['api.getfloo.com'],
+    trifecta: { readsPrivateData: true, ingestsUntrustedContent: true, canEgress: true },
+    tags: ['deploy', 'hosting', 'postgres', 'apps'],
+    homepage: 'https://getfloo.com/docs/guides/mcp',
+  },
 ]
