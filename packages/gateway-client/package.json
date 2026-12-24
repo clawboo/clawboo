@@ -44,7 +44,7 @@
   "devDependencies": {
     "@clawboo/tsconfig": "workspace:*",
     "@types/node": "^26.6.6",
-    "tsup": "^8.4.0",
-    "typescript": "^6.0.3"
+    "tsup": "^9.0.0",
+    "typescript": "^7.0.2"
   }
 }
