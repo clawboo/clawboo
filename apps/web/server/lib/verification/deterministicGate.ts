@@ -13,6 +13,12 @@
 // `configured` command is a guarantee: a reloaded worktree finds its scaffold
 // commit by message (`findScaffoldCommit`), which the builder can also write,
 // and an agent running as the same user can change any of these files.
+//
+// The command runs through a shell in clawboo's server, outside the builder's
+// runtime. For a builder that runs any command it likes anyway, running its own
+// check gives it nothing new. For one that may run a command only once a person
+// approves it, it would, so the caller asks for `refuseAgentCommand` and an
+// `agent` command is recorded but never run.
 
 import path from 'node:path'
 
@@ -46,6 +52,11 @@ import { stayingRoots } from '../workDirJournal'
 const DEFAULT_TIMEOUT_MS = 10 * 60_000
 const TAIL_CHARS = 4_000
 
+/** Why the gate refuses an `agent` command (`refuseAgentCommand`). */
+export const AGENT_COMMAND_REFUSED =
+  'The agent wrote it in its own worktree, and this agent may run a command only once a ' +
+  'person approves it, so running it here would skip that approval.'
+
 export interface DeterministicGateInput {
   worktreePath: string
   /** A trusted check (the team's verify command). Wins over the worktree's
@@ -61,6 +72,14 @@ export interface DeterministicGateInput {
   /** Append the run to VERIFICATION.md in the checkout. Default true; false for a
    *  team folder, whose files are the team's and not a task's record. */
   evidence?: boolean
+  /**
+   * Run nothing the builder chose. True for work by an agent that may run a
+   * command only once a person approves it (see `agentMayChooseVerifyCommand`):
+   * the gate runs its command through a shell, outside the runtime, so running
+   * one that agent wrote would run a command nobody approved. An `agent` command
+   * is then recorded, not run, and the gate fails saying why.
+   */
+  refuseAgentCommand?: boolean
   /**
    * Injectable env (tests); defaults to a SCRUBBED child env (`buildChildEnv()` —
    * clawboo's own server secrets removed). The verify command is model/worktree-
@@ -280,6 +299,19 @@ export async function runDeterministicGate(
       stdoutTail: '',
       stderrTail:
         'No verify command configured (set the team\'s verify command, or VERIFY_CMD in init.sh). Cannot certify "done".',
+      durationMs: 0,
+      timedOut: false,
+    })
+  }
+  if (commandSource === 'agent' && input.refuseAgentCommand) {
+    return deterministicResultSchema.parse({
+      command,
+      commandSource,
+      refused: AGENT_COMMAND_REFUSED,
+      exitCode: null,
+      passed: false,
+      stdoutTail: '',
+      stderrTail: `Clawboo did not run this command. ${AGENT_COMMAND_REFUSED} Set the team's work check to the command that proves the work; the next check runs that instead.`,
       durationMs: 0,
       timedOut: false,
     })

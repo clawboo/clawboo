@@ -24,6 +24,7 @@ import {
   listEvents,
   listGovernanceAudit,
   setBudgetLimit,
+  setSetting,
   updateStatus,
 } from '@clawboo/db'
 import { NativeAdapter } from '@clawboo/adapter-native'
@@ -45,6 +46,7 @@ import type { RuntimeRunContext } from '../runtimes'
 import { createNativeDriver } from '../runtimes/native'
 import type { ProviderStreamEvent } from '../runtimes/native/providers/types'
 import type { RoutedProviderClient } from '../runtimes/native/routeCall'
+import { teamVerifyCommandSettingKey } from '../verification/teamVerifyCommand'
 import { getTaskWorkspace } from '../worktrees'
 
 const execFileAsync = promisify(execFile)
@@ -129,6 +131,12 @@ describe('executor runner — native runtime integration', () => {
     await rm(repo, { recursive: true, force: true }).catch(() => {})
   })
 
+  /** The team's work check. A Clawboo Native task is checked only by a command a
+   *  person chose: the check never runs a VERIFY_CMD the agent wrote. */
+  function setWorkCheck(command: string): void {
+    setSetting(getDb(), teamVerifyCommandSettingKey('team-n'), JSON.stringify({ command }))
+  }
+
   function newCodeTask(title = 'Add GREETING.md'): string {
     return createTask(getDb(), {
       title,
@@ -139,6 +147,7 @@ describe('executor runner — native runtime integration', () => {
   }
 
   it('happy path: claim → file-tool worktree mutation → verify gate → done + handoff nativeSessionId', async () => {
+    setWorkCheck('test -f GREETING.md')
     const taskId = newCodeTask()
     setBudgetLimit(getDb(), {
       scope: 'agent',
@@ -154,21 +163,9 @@ describe('executor runner — native runtime integration', () => {
           name: 'write_file',
           input: { path: 'GREETING.md', content: 'hello, team\n' },
         },
-        {
-          type: 'tool-call',
-          id: 'tc2',
-          name: 'write_file',
-          input: {
-            path: 'init.sh',
-            content: "#!/usr/bin/env bash\nVERIFY_CMD='test -f GREETING.md'\n",
-          },
-        },
         usage(20_000, 2_000), // ≈3¢ on haiku pricing — big enough to land ≥1 recorded cent
       ],
-      [
-        { type: 'text', delta: 'Wrote the greeting file and set the verify command.' },
-        usage(25_000, 1_000),
-      ],
+      [{ type: 'text', delta: 'Wrote the greeting file.' }, usage(25_000, 1_000)],
     ])
 
     const result = await runTaskOnRuntime({
@@ -192,6 +189,10 @@ describe('executor runner — native runtime integration', () => {
     expect(getTask(db, taskId)?.status).toBe('done')
     expect(getComments(db, taskId).some((c) => c.body.includes('Wrote the greeting'))).toBe(true)
     expect(getTaskVerification(db, taskId)?.status).toBe('pass')
+    expect(getTaskVerification(db, taskId)?.attempts[0]?.deterministic).toMatchObject({
+      command: 'test -f GREETING.md',
+      commandSource: 'configured',
+    })
     expect(getBudget(db, 'agent', 'native-spec-1')?.spentUsdCents).toBeGreaterThan(0)
 
     // The handoff carries the native session id — the same-runtime resume handle.
@@ -276,7 +277,8 @@ describe('executor runner — native runtime integration', () => {
   it('coexistence: native + hermes-shaped + openclaw tasks complete on ONE board', async () => {
     const db = getDb()
 
-    // 1) Native (real driver + scripted provider).
+    // 1) Native (real driver + scripted provider), checked by the team's work check.
+    setWorkCheck('test -f native.txt')
     const nativeTask = newCodeTask('Native leg')
     const nativeResult = await runTaskOnRuntime({
       db: getDb(),
@@ -288,15 +290,6 @@ describe('executor runner — native runtime integration', () => {
               id: 'tc1',
               name: 'write_file',
               input: { path: 'native.txt', content: 'native\n' },
-            },
-            {
-              type: 'tool-call',
-              id: 'tc2',
-              name: 'write_file',
-              input: {
-                path: 'init.sh',
-                content: "#!/usr/bin/env bash\nVERIFY_CMD='test -f native.txt'\n",
-              },
             },
             usage(100, 10),
           ],
@@ -310,7 +303,9 @@ describe('executor runner — native runtime integration', () => {
     })
     expect(nativeResult.ok && nativeResult.status === 'done').toBe(true)
 
-    // 2) A hermes-shaped scripted adapter (one-shot worker) on a second task.
+    // 2) A hermes-shaped scripted adapter (one-shot worker) on a second task, with
+    // no work check: Hermes's own VERIFY_CMD is run as before.
+    setWorkCheck('')
     const hermesTask = newCodeTask('Hermes leg')
     const FULL_CAPS: Capabilities = {
       streaming: false,

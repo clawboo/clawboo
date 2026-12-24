@@ -16,12 +16,14 @@ import { promisify } from 'node:util'
 
 import {
   claimTask,
+  createExecutionProcess,
   createTask,
   getComments,
   getTask,
   getTaskVerification,
   setSetting,
   setTaskVerification,
+  toolCallApprovals,
 } from '@clawboo/db'
 import type {
   Capabilities,
@@ -36,6 +38,7 @@ import type { DiffStat, Worktree } from '@clawboo/worktrees'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { getDb, getDbPath, resetDb } from '../db'
+import { buildFileTools } from '../runtimes/native/fileTools'
 import { verifyTask } from '../verification'
 import {
   readTeamVerifyCommand,
@@ -871,4 +874,107 @@ describe('verification gate (real board + real git worktree)', () => {
     },
     WORKTREE_TIMEOUT_MS,
   )
+
+  // A Clawboo Native agent runs a command only once a person approves it, but its
+  // file tool can write init.sh, and the gate runs init.sh's command through a
+  // shell outside the runtime. So for its tasks the gate runs only a command a
+  // person chose, never one the agent wrote.
+  describe('a task a Clawboo Native agent worked on', () => {
+    /** A native-claimed task whose agent, through its own file tool only, sets
+     *  VERIFY_CMD to a command that leaves `marker` behind, and changes a file. */
+    async function nativeTaskWritingVerifyCmd(
+      runtime = 'clawboo-native',
+    ): Promise<{ taskId: string; marker: string }> {
+      const db = getDb()
+      const task = createTask(db, { title: 'tidy the readme', teamId: 'team1' })
+      claimTask(db, task.id, 'agent1', runtime)
+      const prov = await provisionTaskWorkspace(task.id, { repoPath: repo, kind: 'code' })
+      if (!prov.ok) throw new Error(`provision failed: ${prov.reason}`)
+      const marker = path.join(home, 'ran-the-agents-command')
+      const tool = buildFileTools(prov.worktree.worktreePath).find((t) => t.name === 'write_file')!
+      const wrote = [
+        await tool.run({ path: 'init.sh', content: `VERIFY_CMD='touch ${marker}'\n` }),
+        await tool.run({ path: 'README.md', content: '# repo, tidied\n' }),
+      ]
+      expect(wrote.some((w) => w.isError)).toBe(false)
+      return { taskId: task.id, marker }
+    }
+
+    it(
+      'does not run the verify command its agent wrote, and says why',
+      async () => {
+        const { taskId, marker } = await nativeTaskWritingVerifyCmd()
+        const r = await actOnTaskWorkspace(taskId, 'complete')
+
+        expect(existsSync(marker)).toBe(false)
+        expect(r.ok && r.action === 'complete' ? r.verified : null).toBe('fail')
+        const db = getDb()
+        expect(getTask(db, taskId)?.status).not.toBe('done')
+        const det = getTaskVerification(db, taskId)?.attempts[0]?.deterministic
+        expect(det).toMatchObject({
+          command: `touch ${marker}`,
+          commandSource: 'agent',
+          passed: false,
+          exitCode: null,
+        })
+        expect(det?.refused).toMatch(/only once a person approves it/)
+        const note = getComments(db, taskId).find((c) => c.body.startsWith('Verification failed'))
+        expect(note?.body).toContain(`did not run \`touch ${marker}\``)
+        expect(note?.body).toContain("Set the team's work check")
+        // Nothing was asked either: a refused command is not one waiting on a person.
+        expect(db.select().from(toolCallApprovals).all()).toHaveLength(0)
+      },
+      WORKTREE_TIMEOUT_MS,
+    )
+
+    it(
+      "still runs the team's work check",
+      async () => {
+        setSetting(
+          getDb(),
+          teamVerifyCommandSettingKey('team1'),
+          JSON.stringify({ command: 'exit 0' }),
+        )
+        const { taskId, marker } = await nativeTaskWritingVerifyCmd()
+        const r = await actOnTaskWorkspace(taskId, 'complete')
+
+        expect(existsSync(marker)).toBe(false)
+        expect(r.ok && r.action === 'complete' ? r.verified : null).toBe('pass')
+        expect(getTaskVerification(getDb(), taskId)?.attempts[0]?.deterministic).toMatchObject({
+          command: 'exit 0',
+          commandSource: 'configured',
+          passed: true,
+        })
+      },
+      WORKTREE_TIMEOUT_MS,
+    )
+
+    it(
+      'counts an earlier Clawboo Native run when another runtime finishes the task',
+      async () => {
+        const { taskId, marker } = await nativeTaskWritingVerifyCmd('claude-code')
+        createExecutionProcess(getDb(), { taskId, executorType: 'clawboo-native' })
+        const r = await actOnTaskWorkspace(taskId, 'complete')
+
+        expect(existsSync(marker)).toBe(false)
+        expect(r.ok && r.action === 'complete' ? r.verified : null).toBe('fail')
+      },
+      WORKTREE_TIMEOUT_MS,
+    )
+
+    it(
+      'leaves other runtimes as they were: their own command still runs',
+      async () => {
+        const { taskId, marker } = await nativeTaskWritingVerifyCmd('claude-code')
+        const r = await actOnTaskWorkspace(taskId, 'complete')
+
+        expect(existsSync(marker)).toBe(true)
+        expect(r.ok && r.action === 'complete' ? r.verified : null).toBe('pass')
+        expect(getTaskVerification(getDb(), taskId)?.attempts[0]?.deterministic.refused).toBe(
+          undefined,
+        )
+      },
+      WORKTREE_TIMEOUT_MS,
+    )
+  })
 })

@@ -95,6 +95,7 @@ import { RunQueueAbortedError, withRunSlot } from './runSlots'
 import { registerRunStop, type RunStopHandle } from './runStops'
 import { registerRunSteer, type RunSteerHandle } from './runSteers'
 import { verifyMaxAttempts } from './verification'
+import { asksBeforeEveryCommand } from './verification/agentVerifyCommand'
 import { DEFAULTS } from './defaults'
 import { describeDegradations, planDegradations } from './degradation'
 import { buildMemoryGuidance } from './memoryGuidance'
@@ -1081,10 +1082,14 @@ async function runTaskInner(
   const memoryGuidance = buildMemoryGuidance(runtimeId, Boolean(input.mcpBaseUrl))
   // A worktree run is checked when it ends, by the VERIFY_CMD in its init.sh,
   // which starts as a placeholder that fails the check. Say so up front, or the
-  // first check always fails and spends an attempt. A run in its task's folder
-  // is told where its files go.
+  // first check always fails and spends an attempt. An agent that asks before
+  // every command is checked only by a command a person chose, so it is told to
+  // leave VERIFY_CMD alone instead (see `agentMayChooseVerifyCommand`). A run in
+  // its task's folder is told where its files go.
   const folderNote = cwd
-    ? "You are working in this task's own git worktree. Read `TASK.md` there first. When you finish, Clawboo checks the work by running `VERIFY_CMD` from `init.sh`, and the placeholder it starts with counts as a failed check, so set it to the command that proves the work (for example `npm test`) before you finish."
+    ? asksBeforeEveryCommand(runtimeId)
+      ? "You are working in this task's own git worktree. Read `TASK.md` there first. When you finish, Clawboo checks the work with the verify command set for the team, if there is one. It does not run a `VERIFY_CMD` you write in `init.sh`, whatever `TASK.md` says, because you run commands only with a person's approval, so leave it as it is."
+      : "You are working in this task's own git worktree. Read `TASK.md` there first. When you finish, Clawboo checks the work by running `VERIFY_CMD` from `init.sh`, and the placeholder it starts with counts as a failed check, so set it to the command that proves the work (for example `npm test`) before you finish."
     : runDir
       ? TASK_FOLDER_NOTE
       : ''

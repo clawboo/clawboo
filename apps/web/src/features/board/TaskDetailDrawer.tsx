@@ -105,6 +105,8 @@ interface Verdict {
     deterministic?: {
       command?: string
       commandSource?: 'configured' | 'scaffold' | 'agent' | 'none'
+      /** Set when the gate did not run the command, saying why. */
+      refused?: string
       passed?: boolean
     }
     critic?: {
@@ -1177,6 +1179,7 @@ export function TaskDetailDrawer({
                                 >
                                   {source === 'agent' ? <WarnMark /> : null}
                                   {COMMAND_SOURCE_LABEL[source]}
+                                  {det.refused ? ', not run' : null}
                                 </span>
                               </>
                             ) : null}

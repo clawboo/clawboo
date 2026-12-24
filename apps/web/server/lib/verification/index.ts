@@ -72,6 +72,8 @@ export interface VerifyTaskInput {
   /** The team's verify command, a check the person set (else parsed from the
    *  worktree's init.sh and attributed by the scaffold-commit comparison). */
   verifyCommand?: string | null
+  /** Never run a command the builder wrote (see `agentMayChooseVerifyCommand`). */
+  refuseAgentCommand?: boolean
   /** When provided + the gate is green + the diff is risky/large, run the critic. */
   makeReviewerAdapter?: (ctx: RuntimeRunContext) => RuntimeAdapter
   reviewerModel?: string | null
@@ -104,6 +106,14 @@ export interface VerifyTaskInput {
 }
 
 function structuredErrorFor(det: DeterministicResult, critic: CriticVerdict): StructuredError {
+  if (det.refused) {
+    return {
+      what: `The deterministic gate did not run \`${det.command}\`, the verify command the agent wrote.`,
+      why: det.refused,
+      howToFix:
+        "Set the team's work check to the command that proves the work; the next check runs that instead. The agent cannot fix this itself.",
+    }
+  }
   if (!det.passed) {
     return {
       what: `The deterministic gate failed: \`${det.command}\` ${det.timedOut ? 'timed out' : `exited ${det.exitCode ?? 'null'}`}.`,
@@ -183,6 +193,7 @@ export async function verifyTask(input: VerifyTaskInput): Promise<VerificationRe
     repoPath: input.repoPath,
     timeoutMs: input.verifyTimeoutMs,
     ...(input.evidence === false ? { evidence: false } : {}),
+    ...(input.refuseAgentCommand ? { refuseAgentCommand: true } : {}),
   })
 
   let critic: CriticVerdict = CRITIC_NOT_RUN
