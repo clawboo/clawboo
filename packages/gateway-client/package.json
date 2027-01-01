@@ -39,11 +39,11 @@
   },
   "dependencies": {
     "@clawboo/logger": "workspace:*",
-    "@noble/ed25519": "^3.2.0"
+    "@noble/ed25519": "^3.3.0"
   },
   "devDependencies": {
     "@clawboo/tsconfig": "workspace:*",
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.12",
     "tsup": "^8.4.0",
     "typescript": "^6.0.3"
   }
